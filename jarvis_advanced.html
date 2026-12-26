@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>JARVIS</title>
+<style>
+:root{--bg:#06131f;--panel:#0c2233;--line:#1d4a63;--text:#e6f6ff;--dim:#8fb4c8;--core:#46d9ff;--warn:#ffb454}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.5 system-ui,sans-serif}
+main{max-width:460px;margin:auto;padding:20px 16px 32px;text-align:center}
+h1{margin:0;font-weight:300;font-size:2rem;letter-spacing:.35em;text-indent:.35em}
+#status{color:var(--dim);min-height:1.5em;margin:4px 0}
+#mic{width:190px;height:190px;border-radius:50%;margin:20px auto;display:block;cursor:pointer;
+ color:var(--text);font-size:1.25rem;background:radial-gradient(circle,#0e3a52 45%,var(--bg) 70%);
+ border:2px solid var(--line);box-shadow:0 0 0 10px var(--bg),0 0 0 12px var(--line)}
+#mic.on{border-color:var(--core);box-shadow:0 0 0 10px var(--bg),0 0 0 12px var(--core),0 0 48px var(--core);animation:pulse 2s infinite}
+@keyframes pulse{50%{transform:scale(1.04)}}
+@media(prefers-reduced-motion:reduce){#mic.on{animation:none}}
+.row{display:flex;gap:8px;margin:12px 0;align-items:center;justify-content:center;flex-wrap:wrap}
+select,input[type=text],button.s,a.go{background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:10px;font:inherit}
+input[type=text]{flex:1;min-width:0}
+a.go{display:none;border-color:var(--core);text-decoration:none;margin:8px 0}
+#log{text-align:left;background:var(--panel);border-radius:12px;padding:12px;height:220px;overflow-y:auto;overflow-wrap:anywhere}
+#log p{margin:0 0 8px}
+.you{color:var(--dim)}
+details{text-align:left;color:var(--dim);margin-top:16px}
+summary{color:var(--warn);cursor:pointer}
+:focus-visible{outline:2px solid var(--warn);outline-offset:3px}
+</style>
+</head>
+<body>
+<main>
+ <h1>JARVIS</h1>
+ <p id="status" role="status">Standby</p>
+ <button id="mic" aria-pressed="false">Start listening</button>
+ <div class="row">
+  <label>Language <select id="lang"><option value="hi-IN">Hindi / Hinglish</option><option value="en-IN">English</option></select></label>
+  <label><input type="checkbox" id="wake" checked> Require "Jarvis"</label>
+ </div>
+ <div class="row">
+  <button class="s" type="button" id="help">Commands</button>
+  <button class="s" type="button" id="clear">Clear chat</button>
+ </div>
+ <a class="go" id="go" target="_blank" rel="noopener"></a>
+ <div id="log" aria-live="polite"></div>
+ <form class="row" id="form">
+  <input type="text" id="cmd" placeholder="Type a command" aria-label="Command">
+  <button class="s">Send</button>
+ </form>
+ <details>
+  <summary>Permissions and limits</summary>
+  <p>Allow the microphone when Chrome asks. To change it later, tap the icon beside the address, then Permissions.</p>
+  <p>Chrome may send your speech to Google for recognition, so do not speak passwords or OTPs. Internet may be required.</p>
+  <p>Listening works only while this page is open and the screen is on. It cannot secretly monitor people, inspect another person's accounts/SIM, or control other apps. Links may need one tap. Calls and messages are not sent automatically.</p>
+ </details>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+let rec=null,active=false,speaking=false,timer=null;
+
+function log(who,text){
+ const p=document.createElement('p');
+ p.className=who==='You'?'you':'';
+ p.textContent=who+': '+text;
+ $('log').appendChild(p);
+ $('log').scrollTop=$('log').scrollHeight;
+}
+function ui(msg){
+ $('status').textContent=msg;
+ $('mic').textContent=active?'Stop listening':'Start listening';
+ $('mic').classList.toggle('on',active);
+ $('mic').setAttribute('aria-pressed',active);
+}
+function speak(text){
+ log('JARVIS',text);
+ if(!window.speechSynthesis)return;
+ speechSynthesis.cancel();
+ const u=new SpeechSynthesisUtterance(text);
+ u.lang=$('lang').value;
+ speaking=true;
+ if(rec)rec.abort();           // apni hi awaaz na sune
+ u.onend=u.onerror=()=>{if(speechSynthesis.speaking)return;speaking=false;listen()};
+ speechSynthesis.speak(u);
+}
+function offer(url,label){
+ $('go').href=url;$('go').textContent=label;$('go').style.display='inline-block';
+}
+function run(raw){
+ log('You',raw);
+ $('go').style.display='none';
+ const hi=$('lang').value==='hi-IN';
+ const t=raw.toLowerCase().replace(/jarvis|जार्विस|जारविस/g,'').replace(/[.,!?।]/g,' ').trim();
+ const yt=/youtube|यूट्यूब/,gg=/google|गूगल/;
+ if(!t)return speak(hi?'जी, बोलिए।':'Yes, I am listening.');
+ if(/help|commands|कमांड|मदद|क्या कर सकते/.test(t)){
+  return speak(hi?'आप कह सकते हैं: यूट्यूब खोलो, इंस्टाग्राम खोलो, व्हाट्सएप खोलो, गूगल मैप खोलो, गूगल पर कुछ सर्च करो, समय बताओ, तारीख बताओ, या बंद हो जाओ।':'Try: open YouTube, Instagram, WhatsApp, Maps, search Google, tell time, tell date, or stop listening.');
+ }
+ if(/stop listening|band ho jao|बंद हो जाओ|सुनना बंद/.test(t)){
+  stop(hi?'सुनना बंद कर दिया।':'Listening stopped.');
+  return;
+ }
+ const sites=[
+  {re:/instagram|इंस्टाग्राम/,url:'https://www.instagram.com',name:'Instagram'},
+  {re:/whatsapp|व्हाट्सएप|व्हाट्स अप/,url:'https://web.whatsapp.com',name:'WhatsApp Web'},
+  {re:/maps|map|नक्शा|मैप/,url:'https://maps.google.com',name:'Google Maps'},
+  {re:/gmail|जीमेल/,url:'https://mail.google.com',name:'Gmail'},
+  {re:/facebook|फेसबुक/,url:'https://www.facebook.com',name:'Facebook'}
+ ];
+ const site=sites.find(x=>x.re.test(t));
+ if(site){offer(site.url,'Open '+site.name);return speak(hi?site.name+' खोलने के लिए बटन दबाइए।': 'Tap the button to open '+site.name+'.')}
+ if(/calculator|कैलकुलेटर/.test(t)){
+  offer('https://www.google.com/search?q=calculator','Open calculator');
+  return speak(hi?'कैलकुलेटर खोलने के लिए बटन दबाइए।':'Tap to open calculator.');
+ }
+ if(/search|सर्च|खोज/.test(t)){
+  const q=t.replace(/youtube|यूट्यूब|google|गूगल|search|सर्च|खोजो|खोज/g,' ')
+   .replace(/(^|\s)(on|for|par|pe|karo|kar do|करो|कर दो|पर|पे)(?=\s|$)/g,' ').replace(/\s+/g,' ').trim();
+  if(!q)return speak(hi?'क्या सर्च करना है?':'What should I search for?');
+  const e=encodeURIComponent(q);
+  offer(yt.test(t)?'https://www.youtube.com/results?search_query='+e:'https://www.google.com/search?q='+e,'Open results: '+q);
+  return speak(hi?'सर्च लिंक तैयार है, बटन दबाइए।':'Search is ready. Tap the button.');
+ }
+ if(yt.test(t)){offer('https://www.youtube.com','Open YouTube');return speak(hi?'यूट्यूब के लिए बटन दबाइए।':'Tap to open YouTube.')}
+ if(gg.test(t)){offer('https://www.google.com','Open Google');return speak(hi?'गूगल के लिए बटन दबाइए।':'Tap to open Google.')}
+ const now=new Date(),loc=$('lang').value;
+ if(/\b(time|samay)\b|टाइम|समय|बजे/.test(t))
+  return speak((hi?'अभी समय है ':'The time is ')+now.toLocaleTimeString(loc,{hour:'numeric',minute:'2-digit'}));
+ if(/\b(date|tarikh|tareekh)\b|डेट|तारीख/.test(t))
+  return speak((hi?'आज है ':'Today is ')+now.toLocaleDateString(loc,{weekday:'long',day:'numeric',month:'long',year:'numeric'}));
+ speak(hi?'यह कमांड अभी मुझे नहीं आती।':'I do not know that command yet.');
+}
+function listen(){
+ clearTimeout(timer);
+ if(!active||speaking||rec)return;
+ const r=new SR();
+ r.lang=$('lang').value;
+ r.onresult=e=>{
+  const said=e.results[0][0].transcript;
+  if($('wake').checked&&!/jarvis|जार्विस|जारविस/i.test(said)){ui('Heard "'+said+'". Say "Jarvis" first.');return}
+  ui('Listening');run(said);
+ };
+ r.onerror=e=>{
+  const fatal={'not-allowed':'Microphone blocked. Allow it in site permissions.','service-not-allowed':'Speech service is not available in this browser. Open in Chrome.','audio-capture':'No microphone found.','network':'Speech needs internet. Check your connection.','language-not-supported':'This language is not supported here.'}[e.error];
+  if(fatal){active=false;ui(fatal)}
+ };
+ r.onend=()=>{if(rec===r)rec=null;if(active&&!speaking)timer=setTimeout(listen,400)};
+ rec=r;
+ try{r.start()}catch(err){rec=null;active=false;ui('Could not start the mic. Tap Start again.')}
+}
+function stop(msg){
+ active=false;speaking=false;clearTimeout(timer);
+ if(rec)rec.abort();
+ if(window.speechSynthesis)speechSynthesis.cancel();
+ ui(msg||'Standby');
+}
+$('mic').onclick=()=>{
+ if(active)return stop();
+ if(!SR)return ui('Voice input is not supported here. Use Chrome, or type below.');
+ active=true;ui('Listening');listen();
+};
+$('lang').onchange=()=>{if(rec)rec.abort()};
+$('help').onclick=()=>run('help');
+$('clear').onclick=()=>{$('log').textContent='';$('go').style.display='none';};
+$('form').onsubmit=e=>{e.preventDefault();const v=$('cmd').value.trim();if(v){$('cmd').value='';run(v)}};
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&active)stop('Stopped because the page was hidden.')});
+</script>
+</body>
+</html>
